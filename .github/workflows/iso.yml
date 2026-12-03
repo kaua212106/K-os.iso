@@ -3,10 +3,17 @@ on: workflow_dispatch
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - run: sudo bash ./build.sh
+      - name: Liberar espaço em disco
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache || true
+      - name: Construir a ISO dentro de um Debian 12
+        run: docker run --rm --privileged -v "$PWD":/work -w /work debian:bookworm bash build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: KauaOS-ISO
           path: KauaOS.iso
+          compression-level: 0
+          if-no-files-found: error
+          
