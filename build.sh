@@ -4,7 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")"; SRC="$PWD"
 apt-get update && apt-get install -y live-build debootstrap debian-archive-keyring xorriso
 rm -rf work && mkdir work && cd work
-lb config --distribution bookworm --architectures amd64 --binary-images iso-hybrid \
+D=http://deb.debian.org/debian/; DS=http://security.debian.org/debian-security/
+lb config --mode debian --distribution bookworm --architectures amd64 --memtest none \
+  --mirror-bootstrap $D --mirror-chroot $D --mirror-binary $D \
+  --mirror-chroot-security $DS --mirror-binary-security $DS --binary-images iso-hybrid \
   --archive-areas "main contrib non-free-firmware" --debian-installer none \
   --bootappend-live "boot=live components quiet splash username=kaua hostname=kauaos" \
   --iso-application "KauaOS" --iso-volume "KAUAOS" --iso-publisher "Kaua Henrique"
