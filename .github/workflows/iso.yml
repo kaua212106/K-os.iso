@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo ./build.sh
+      - run: sudo bash ./build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: KauaOS-ISO
