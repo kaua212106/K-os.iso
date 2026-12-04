@@ -1,43 +1,183 @@
+
 name: Testar ISO do KauaOS
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+
     permissions:
       actions: read
       contents: read
+
     steps:
+      - name: Preparar pastas
+        run: |
+          mkdir -p iso shots logs
+
       - name: Baixar a ISO do ultimo build bem-sucedido
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow iso.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
-          echo "Build usado: $id"
-          gh run download "$id" --repo "$GITHUB_REPOSITORY" -n KauaOS-ISO -D iso
-          ls -la iso
-          sha256sum iso/KauaOS.iso
-      - name: Instalar QEMU
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 imagemagick socat
-      - name: Iniciar a ISO e tirar capturas de tela
+          set -euo pipefail
+
+          id=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow iso.yml \
+            --status success \
+            --limit 1 \
+            --json databaseId \
+            -q '.[0].databaseId')
+
+          if [ -z "$id" ]; then
+            echo "Nenhum build bem-sucedido encontrado."
+            exit 1
+          fi
+
+          echo "Build utilizado: $id"
+
+          gh run download "$id" \
+            --repo "$GITHUB_REPOSITORY" \
+            -n KauaOS-ISO \
+            -D iso
+
+          ls -lah iso
+          test -s iso/KauaOS.iso
+          sha256sum iso/KauaOS.iso | tee logs/sha256.txt
+
+      - name: Instalar dependencias
         run: |
-          mkdir shots
-          ACCEL=tcg; [ -w /dev/kvm ] && ACCEL=kvm
-          echo "Aceleracao: $ACCEL"
-          qemu-system-x86_64 -machine accel=$ACCEL -m 4096 -smp 2 -cdrom iso/KauaOS.iso -boot d -vga std -display none -monitor unix:/tmp/mon,server,nowait -daemonize
-          sleep 30
-          echo "screendump /tmp/s0.ppm" | socat - UNIX-CONNECT:/tmp/mon; sleep 2; convert /tmp/s0.ppm shots/tela-0-menu.png
-          echo "sendkey ret" | socat - UNIX-CONNECT:/tmp/mon
-          for i in 1 2 3 4 5 6 7; do
-            sleep 45
-            echo "screendump /tmp/s$i.ppm" | socat - UNIX-CONNECT:/tmp/mon
-            sleep 3
-            convert /tmp/s$i.ppm shots/tela-$i.png
+          sudo apt-get update
+          sudo apt-get install -y \
+            qemu-system-x86 \
+            qemu-utils \
+            imagemagick \
+            socat
+
+      - name: Iniciar maquina virtual
+        run: |
+          set -euo pipefail
+
+          ACCEL=tcg
+
+          if [ -w /dev/kvm ]; then
+            ACCEL=kvm
+          fi
+
+          echo "Aceleracao utilizada: $ACCEL"
+
+          qemu-system-x86_64 \
+            -machine accel=$ACCEL \
+            -m 4096 \
+            -smp 2 \
+            -cdrom iso/KauaOS.iso \
+            -boot d \
+            -vga std \
+            -display none \
+            -monitor unix:/tmp/mon,server,nowait \
+            -no-reboot \
+            -daemonize \
+            -pidfile /tmp/kauaos.pid \
+            2> logs/qemu.log
+
+          for i in $(seq 1 30); do
+            if [ -S /tmp/mon ]; then
+              break
+            fi
+            sleep 1
           done
-          ls -la shots
-      - uses: actions/upload-artifact@v4
+
+          if [ ! -S /tmp/mon ]; then
+            echo "Erro: monitor do QEMU nao iniciou."
+            cat logs/qemu.log
+            exit 1
+          fi
+
+          echo "Maquina virtual iniciada."
+
+      - name: Capturar inicializacao
+        run: |
+          set -euo pipefail
+
+          monitor() {
+            printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon
+          }
+
+          capturar() {
+            local numero="$1"
+
+            monitor "screendump /tmp/tela.ppm"
+            sleep 2
+
+            convert /tmp/tela.ppm \
+              "shots/tela-${numero}.png"
+
+            echo "Captura ${numero} salva."
+          }
+
+          sleep 30
+
+          capturar 0
+
+          echo "Enviando Enter para iniciar o sistema..."
+          monitor "sendkey ret"
+
+          for i in $(seq 1 8); do
+            sleep 45
+
+            capturar "$i"
+
+            if [ "$i" -eq 4 ]; then
+              echo "Tentando dispensar a janela do chaveiro..."
+
+              monitor "sendkey tab"
+              sleep 1
+              monitor "sendkey tab"
+              sleep 1
+              monitor "sendkey tab"
+              sleep 1
+              monitor "sendkey ret"
+
+              sleep 3
+              monitor "sendkey ret"
+
+              sleep 5
+              capturar "apos-chaveiro"
+            fi
+          done
+
+          echo "Teste de inicializacao finalizado."
+
+      - name: Registrar informacoes
+        if: always()
+        run: |
+          echo "Arquivos gerados:"
+          find shots logs iso -maxdepth 2 -type f -ls \
+            || true
+
+          if [ -f logs/qemu.log ]; then
+            echo "=== LOG DO QEMU ==="
+            cat logs/qemu.log
+          fi
+
+      - name: Salvar capturas e logs
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: capturas-boot
-          path: shots
-          if-no-files-found: error
+          name: KauaOS-teste-e-logs
+          path: |
+            shots/
+            logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Encerrar maquina virtual
+        if: always()
+        run: |
+          if [ -f /tmp/kauaos.pid ]; then
+            kill "$(cat /tmp/kauaos.pid)" || true
+          fi
           
