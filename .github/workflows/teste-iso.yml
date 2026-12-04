@@ -1,0 +1,40 @@
+name: Testar ISO do KauaOS
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Baixar a ISO do ultimo build bem-sucedido
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow iso.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "Build usado: $id"
+          gh run download "$id" --repo "$GITHUB_REPOSITORY" -n KauaOS-ISO -D iso
+          ls -la iso
+          sha256sum iso/KauaOS.iso
+      - name: Instalar QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 imagemagick socat
+      - name: Iniciar a ISO e tirar capturas de tela
+        run: |
+          mkdir shots
+          ACCEL=tcg; [ -w /dev/kvm ] && ACCEL=kvm
+          echo "Aceleracao: $ACCEL"
+          qemu-system-x86_64 -machine accel=$ACCEL -m 4096 -smp 2 -cdrom iso/KauaOS.iso -boot d -vga std -display none -monitor unix:/tmp/mon,server,nowait -daemonize
+          for i in 1 2 3 4 5 6; do
+            sleep 50
+            echo "screendump /tmp/s$i.ppm" | socat - UNIX-CONNECT:/tmp/mon
+            sleep 3
+            convert /tmp/s$i.ppm shots/tela-$i.png
+          done
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capturas-boot
+          path: shots
+          if-no-files-found: error
+          
