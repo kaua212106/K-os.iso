@@ -14,13 +14,17 @@ jobs:
       contents: read
 
     steps:
-      - name: Baixar ISO
+      - name: Preparar pastas
+        run: |
+          mkdir -p iso shots logs
+
+      - name: Baixar a ISO do ultimo build bem-sucedido
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
-          ID=$(gh run list \
+          id=$(gh run list \
             --repo "$GITHUB_REPOSITORY" \
             --workflow iso.yml \
             --status success \
@@ -28,26 +32,28 @@ jobs:
             --json databaseId \
             -q '.[0].databaseId')
 
-          if [ -z "$ID" ]; then
-            echo "Nenhuma ISO encontrada."
+          if [ -z "$id" ]; then
+            echo "Nenhum build bem-sucedido encontrado."
             exit 1
           fi
 
-          mkdir -p iso shots logs
+          echo "Build utilizado: $id"
 
-          gh run download "$ID" \
+          gh run download "$id" \
             --repo "$GITHUB_REPOSITORY" \
             -n KauaOS-ISO \
             -D iso
 
+          ls -lah iso
           test -s iso/KauaOS.iso
-          sha256sum iso/KauaOS.iso > logs/sha256.txt
+          sha256sum iso/KauaOS.iso | tee logs/sha256.txt
 
-      - name: Instalar QEMU
+      - name: Instalar dependencias
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             qemu-system-x86 \
+            qemu-utils \
             imagemagick \
             socat
 
@@ -56,7 +62,12 @@ jobs:
           set -euo pipefail
 
           ACCEL=tcg
-          [ -w /dev/kvm ] && ACCEL=kvm
+
+          if [ -w /dev/kvm ]; then
+            ACCEL=kvm
+          fi
+
+          echo "Aceleracao utilizada: $ACCEL"
 
           qemu-system-x86_64 \
             -machine accel=$ACCEL \
@@ -73,71 +84,86 @@ jobs:
             2> logs/qemu.log
 
           for i in $(seq 1 30); do
-            [ -S /tmp/mon ] && break
+            if [ -S /tmp/mon ]; then
+              break
+            fi
             sleep 1
           done
 
-          test -S /tmp/mon
+          if [ ! -S /tmp/mon ]; then
+            echo "Erro: monitor do QEMU nao iniciou."
+            cat logs/qemu.log
+            exit 1
+          fi
 
-      - name: Testar tela de bloqueio e entrada
+          echo "Maquina virtual iniciada."
+
+      - name: Capturar inicializacao
         run: |
           set -euo pipefail
 
           monitor() {
-            echo "$1" | socat - UNIX-CONNECT:/tmp/mon
+            printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon
           }
 
           capturar() {
+            local numero="$1"
+
             monitor "screendump /tmp/tela.ppm"
             sleep 2
-            convert /tmp/tela.ppm "shots/$1.png"
-            echo "Captura salva: $1"
+
+            convert /tmp/tela.ppm \
+              "shots/tela-${numero}.png"
+
+            echo "Captura ${numero} salva."
           }
 
-          echo "Aguardando inicializacao..."
-          sleep 40
-
-          capturar "01-inicializacao"
-
-          echo "Tentando entrar com ENTER..."
-          monitor "sendkey ret"
-          sleep 15
-
-          capturar "02-apos-enter"
-
-          echo "Tentando entrar com ESPACO..."
-          monitor "sendkey spc"
-          sleep 15
-
-          capturar "03-apos-espaco"
-
-          echo "Tentando novamente com ENTER..."
-          monitor "sendkey ret"
           sleep 30
 
-          capturar "04-apos-segundo-enter"
+          capturar 0
 
-          echo "Aguardando carregamento da interface..."
-          sleep 45
-
-          capturar "05-interface"
-
-          echo "Enviando ENTER final..."
+          echo "Enviando Enter para iniciar o sistema..."
           monitor "sendkey ret"
-          sleep 30
 
-          capturar "06-final"
+          for i in $(seq 1 8); do
+            sleep 45
 
-      - name: Registrar diagnostico
+            capturar "$i"
+
+            if [ "$i" -eq 4 ]; then
+              echo "Tentando dispensar a janela do chaveiro..."
+
+              monitor "sendkey tab"
+              sleep 1
+              monitor "sendkey tab"
+              sleep 1
+              monitor "sendkey tab"
+              sleep 1
+              monitor "sendkey ret"
+
+              sleep 3
+              monitor "sendkey ret"
+
+              sleep 5
+              capturar "apos-chaveiro"
+            fi
+          done
+
+          echo "Teste de inicializacao finalizado."
+
+      - name: Registrar informacoes
         if: always()
         run: |
-          echo "=== LOG QEMU ==="
-          cat logs/qemu.log 2>/dev/null || true
+          echo "Arquivos gerados:"
+          find shots logs iso -maxdepth 2 -type f -ls \
+            || true
 
-          echo "=== ARQUIVOS ==="
-          find shots logs -type f -ls || true
+          if [ -f logs/qemu.log ]; then
+            echo "=== LOG DO QEMU ==="
+            cat logs/qemu.log
+          fi
 
-      - name: Salvar capturas
+      - name: Salvar capturas e logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
