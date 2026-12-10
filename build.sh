@@ -13,13 +13,15 @@ lb config --distribution bookworm --architectures amd64 --binary-images iso-hybr
   --archive-areas "main contrib non-free-firmware" \
   --bootappend-live "boot=live components quiet splash username=kaua hostname=kauaos locales=pt_BR.UTF-8 keyboard-layouts=br keyboard-model=abnt2 timezone=America/Sao_Paulo" \
   --iso-application "KauaOS" --iso-volume "KAUAOS" --iso-publisher "Kaua Henrique"
-# menu de boot entra sozinho em 5 segundos (se os modelos existirem)
+# menu de boot entra sozinho em 5 segundos (melhor esforco: nunca derruba o build)
+set +e
 if [ -d /usr/share/live/build/bootloaders ]; then
-  mkdir -p config && cp -r /usr/share/live/build/bootloaders config/bootloaders
-  [ -f config/bootloaders/isolinux/isolinux.cfg ] && sed -i 's/^timeout .*/timeout 50/' config/bootloaders/isolinux/isolinux.cfg
-  grep -rl 'set timeout' config/bootloaders 2>/dev/null | xargs -r sed -i 's/set timeout=.*/set timeout=5/'
-  grep -rn 'timeout' config/bootloaders 2>/dev/null | head -5 || true
+  cp -r /usr/share/live/build/bootloaders config/bootloaders
+  sed -i 's/^timeout .*/timeout 50/' config/bootloaders/isolinux/isolinux.cfg
+  grep -rl 'set timeout' config/bootloaders | xargs -r sed -i 's/set timeout=.*/set timeout=5/'
+  grep -rn 'timeout' config/bootloaders | head -5
 fi
+set -e
 cat > config/package-lists/kauaos.list.chroot <<'PK'
 xorg lightdm openbox chromium network-manager network-manager-gnome sudo python3 plymouth
 calamares calamares-settings-debian alsa-utils pulseaudio pulseaudio-utils xdg-utils
