@@ -32,6 +32,8 @@ PK
 I=config/includes.chroot
 mkdir -p $I/etc/skel/Documentos $I/etc/skel/Downloads $I/etc/skel/Imagens $I/etc/skel/Desktop
 printf 'Bem-vindo ao KauaOS!\n\nEste e o modo Live: nada muda no disco ate voce instalar.\n' > $I/etc/skel/Documentos/bem-vindo.txt
+mkdir -p $I/etc/chromium/policies/managed
+printf '{"TranslateEnabled": false, "PasswordManagerEnabled": false, "DefaultBrowserSettingEnabled": false}\n' > $I/etc/chromium/policies/managed/kauaos.json
 mkdir -p $I/usr/share/kauaos $I/usr/local/bin $I/etc/skel/.config/openbox $I/etc/lightdm/lightdm.conf.d
 cp "$SRC/index.html" $I/usr/share/kauaos/index.html
 cp "$SRC/kauaos-helper.py" $I/usr/local/bin/kauaos-helper && chmod 755 $I/usr/local/bin/kauaos-helper
@@ -49,7 +51,7 @@ for _ in range(60):
         socket.create_connection(("127.0.0.1",8765),1).close(); break
     except OSError:
         time.sleep(0.5)'
-chromium --password-store=basic --disable-features=Translate --no-first-run --no-default-browser-check --disable-infobars --start-maximized --app=http://127.0.0.1:8765/ &
+chromium --password-store=basic --lang=pt-BR --disable-features=Translate --no-first-run --no-default-browser-check --disable-infobars --start-maximized --app=http://127.0.0.1:8765/ &
 AS
 lb build
 ISO=$(ls -1 *.iso | head -1)
