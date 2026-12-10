@@ -201,8 +201,8 @@ jobs:
           duplo 36 65; sleep 6
           capturar "11-terminal-aberto"
           digitar "uname -sr"; sleep 4
-          digitar "ls /home"; sleep 4
-          digitar "df -h /"; sleep 4
+          digitar "ls"; sleep 4
+          digitar "df -h"; sleep 4
           capturar "12-terminal-comandos"
 
           echo "Abrindo Arquivos..."
