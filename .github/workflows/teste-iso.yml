@@ -77,6 +77,7 @@ jobs:
             -boot d \
             -vga std \
             -usb -device usb-tablet \
+            -qmp unix:/tmp/qmp,server,nowait \
             -display none \
             -monitor unix:/tmp/mon,server,nowait \
             -no-reboot \
@@ -164,12 +165,20 @@ jobs:
           SIZE=$(identify -format '%w %h' shots/tela-8.png); W=${SIZE% *}; H=${SIZE#* }
           echo "Tela: ${W}x${H}"
           # clique em coordenadas de pixel (o tablet USB usa a escala 0..32767)
-          # varios comandos do monitor na MESMA conexao, para o duplo clique ser rapido
-          mm() { { for c in "$@"; do printf '%s\n' "$c"; sleep 0.06; done; sleep 0.2; } | socat - UNIX-CONNECT:/tmp/mon > /dev/null; }
+          # mouse via QMP (coordenadas absolutas do tablet USB, escala 0..32767)
+          qmp() {
+            { printf '{"execute":"qmp_capabilities"}\n'; sleep 0.3
+              for m in "$@"; do printf '%s\n' "$m"; sleep 0.08; done; sleep 0.3
+            } | socat - UNIX-CONNECT:/tmp/qmp > /tmp/qmp.out
+          }
+          ev() { echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[$1]}}"; }
+          pos() { echo "{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":$1}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":$2}}"; }
+          btn() { echo "{\"type\":\"btn\",\"data\":{\"down\":$1,\"button\":\"left\"}}"; }
           duplo() {
             local ax=$(( $1 * 32767 / W )) ay=$(( $2 * 32767 / H ))
-            mm "mouse_move $ax $ay"; sleep 0.6
-            mm "mouse_button 1" "mouse_button 0" "mouse_button 1" "mouse_button 0"
+            qmp "$(ev "$(pos $ax $ay)")"; sleep 0.6
+            qmp "$(ev "$(btn true)")" "$(ev "$(btn false)")" "$(ev "$(btn true)")" "$(ev "$(btn false)")"
+            echo "Duplo clique em ${1},${2}: $(head -c 200 /tmp/qmp.out | tr '\n' ' ')"
           }
           digitar() {
             local t="$1" c k i
