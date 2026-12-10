@@ -76,6 +76,7 @@ jobs:
             -cdrom iso/KauaOS.iso \
             -boot d \
             -vga std \
+            -usb -device usb-tablet \
             -display none \
             -monitor unix:/tmp/mon,server,nowait \
             -no-reboot \
@@ -151,6 +152,57 @@ jobs:
 
           echo "Teste de inicializacao finalizado."
 
+      - name: Testar o sistema por dentro (mouse e teclado)
+        run: |
+          set -uo pipefail
+
+          monitor() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon; }
+          capturar() {
+            monitor "screendump /tmp/tela.ppm"; sleep 2
+            convert /tmp/tela.ppm "shots/$1.png"; echo "Captura $1 salva."
+          }
+          SIZE=$(identify -format '%w %h' shots/tela-8.png); W=${SIZE% *}; H=${SIZE#* }
+          echo "Tela: ${W}x${H}"
+          # clique em coordenadas de pixel (o tablet USB usa a escala 0..32767)
+          clique() {
+            local ax=$(( $1 * 32767 / W )) ay=$(( $2 * 32767 / H ))
+            monitor "mouse_move $ax $ay"; sleep 0.3
+            monitor "mouse_button 1"; sleep 0.15; monitor "mouse_button 0"
+          }
+          duplo() { clique "$1" "$2"; sleep 0.25; clique "$1" "$2"; }
+          digitar() {
+            local t="$1" c k i
+            for ((i=0; i<${#t}; i++)); do
+              c="${t:i:1}"
+              case "$c" in
+                " ") k=spc;; "-") k=minus;; "/") k=slash;; ".") k=dot;; ">") k=shift-dot;; "&") k=shift-7;;
+                *) k="$c";;
+              esac
+              monitor "sendkey $k"; sleep 0.12
+            done
+            monitor "sendkey ret"
+          }
+
+          echo "Entrando no sistema (tela de bloqueio)..."
+          monitor "sendkey ret"; sleep 6
+          capturar "10-desktop"
+
+          echo "Abrindo o Terminal pelo icone da area de trabalho..."
+          duplo 36 71; sleep 6
+          capturar "11-terminal-aberto"
+          digitar "uname -sr"; sleep 4
+          digitar "ls /home"; sleep 4
+          digitar "df -h /"; sleep 4
+          capturar "12-terminal-comandos"
+
+          echo "Abrindo Arquivos..."
+          duplo 36 149; sleep 6
+          capturar "13-arquivos"
+
+          echo "Abrindo Central KOS..."
+          duplo 36 305; sleep 6
+          capturar "14-central"
+
       - name: Registrar informacoes
         if: always()
         run: |
@@ -180,4 +232,5 @@ jobs:
           if [ -f /tmp/kauaos.pid ]; then
             kill "$(cat /tmp/kauaos.pid)" || true
           fi
+
           
