@@ -164,12 +164,13 @@ jobs:
           SIZE=$(identify -format '%w %h' shots/tela-8.png); W=${SIZE% *}; H=${SIZE#* }
           echo "Tela: ${W}x${H}"
           # clique em coordenadas de pixel (o tablet USB usa a escala 0..32767)
-          clique() {
+          # varios comandos do monitor na MESMA conexao, para o duplo clique ser rapido
+          mm() { { for c in "$@"; do printf '%s\n' "$c"; sleep 0.06; done; sleep 0.2; } | socat - UNIX-CONNECT:/tmp/mon > /dev/null; }
+          duplo() {
             local ax=$(( $1 * 32767 / W )) ay=$(( $2 * 32767 / H ))
-            monitor "mouse_move $ax $ay"; sleep 0.3
-            monitor "mouse_button 1"; sleep 0.15; monitor "mouse_button 0"
+            mm "mouse_move $ax $ay"; sleep 0.6
+            mm "mouse_button 1" "mouse_button 0" "mouse_button 1" "mouse_button 0"
           }
-          duplo() { clique "$1" "$2"; sleep 0.25; clique "$1" "$2"; }
           digitar() {
             local t="$1" c k i
             for ((i=0; i<${#t}; i++)); do
@@ -184,11 +185,11 @@ jobs:
           }
 
           echo "Entrando no sistema (tela de bloqueio)..."
-          monitor "sendkey ret"; sleep 6
+          monitor "sendkey ret"; sleep 3; monitor "sendkey esc"; sleep 3
           capturar "10-desktop"
 
           echo "Abrindo o Terminal pelo icone da area de trabalho..."
-          duplo 36 71; sleep 6
+          duplo 36 65; sleep 6
           capturar "11-terminal-aberto"
           digitar "uname -sr"; sleep 4
           digitar "ls /home"; sleep 4
@@ -196,11 +197,11 @@ jobs:
           capturar "12-terminal-comandos"
 
           echo "Abrindo Arquivos..."
-          duplo 36 149; sleep 6
+          duplo 36 150; sleep 6
           capturar "13-arquivos"
 
           echo "Abrindo Central KOS..."
-          duplo 36 305; sleep 6
+          duplo 36 322; sleep 6
           capturar "14-central"
 
       - name: Registrar informacoes
