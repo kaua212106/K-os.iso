@@ -7,7 +7,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
 
     permissions:
       actions: read
@@ -57,6 +57,18 @@ jobs:
             imagemagick \
             socat
 
+      - name: Criar pendrive virtual (particao exFAT chamada Ventoy)
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y exfatprogs parted
+          truncate -s 6G usb.img
+          parted -s usb.img mklabel msdos mkpart primary 1MiB 100%
+          LOOP=$(sudo losetup -f --show -P usb.img)
+          sleep 2
+          sudo mkfs.exfat -L Ventoy "${LOOP}p1"
+          sudo losetup -d "$LOOP"
+          ls -la usb.img
+
       - name: Iniciar maquina virtual
         run: |
           set -euo pipefail
@@ -78,9 +90,10 @@ jobs:
             -vga std \
             -usb -device usb-tablet \
             -qmp unix:/tmp/qmp,server,nowait \
+            -drive if=none,id=usbd,format=raw,file=usb.img \
+            -device usb-storage,drive=usbd \
             -display none \
             -monitor unix:/tmp/mon,server,nowait \
-            -no-reboot \
             -daemonize \
             -pidfile /tmp/kauaos.pid \
             2> logs/qemu.log
@@ -132,28 +145,15 @@ jobs:
 
             capturar "$i"
 
-            if [ "$i" -eq 4 ]; then
-              echo "Tentando dispensar a janela do chaveiro..."
-
-              monitor "sendkey tab"
-              sleep 1
-              monitor "sendkey tab"
-              sleep 1
-              monitor "sendkey tab"
-              sleep 1
+            if [ "$i" -eq 2 ] || [ "$i" -eq 3 ]; then
+              echo "Tela de entrada: escolhendo 'Entrar normalmente'..."
               monitor "sendkey ret"
-
-              sleep 3
-              monitor "sendkey ret"
-
-              sleep 5
-              capturar "apos-chaveiro"
             fi
           done
 
           echo "Teste de inicializacao finalizado."
 
-      - name: Testar o sistema por dentro (mouse e teclado)
+      - name: Testar o sistema por dentro e a persistencia
         run: |
           set -uo pipefail
 
@@ -186,11 +186,12 @@ jobs:
               c="${t:i:1}"
               case "$c" in
                 " ") k=spc;; "-") k=minus;; "/") k=slash;; ".") k=dot;; ">") k=shift-dot;; "&") k=shift-7;;
+                [A-Z]) k="shift-${c,,}";;
                 *) k="$c";;
               esac
               monitor "sendkey $k"; sleep 0.12
             done
-            monitor "sendkey ret"
+            [ "${2:-}" = "sem-enter" ] || monitor "sendkey ret"
           }
 
           echo "Entrando no sistema (tela de bloqueio)..."
@@ -212,6 +213,45 @@ jobs:
           echo "Abrindo Central KOS..."
           duplo 36 322; sleep 6
           capturar "14-central"
+
+          reiniciar() {
+            echo "Reiniciando a maquina virtual (reset)..."
+            monitor "system_reset"; sleep 40
+            monitor "sendkey ret"; sleep 100
+          }
+
+          echo "=== PERSISTENCIA 1: reset + criar armazenamento ==="
+          reiniciar
+          capturar "20-entrada"
+          monitor "sendkey tab"; sleep 1; monitor "sendkey ret"; sleep 4
+          capturar "21-formulario-criar"
+          digitar "teste123" sem-enter; monitor "sendkey ret"; sleep 1
+          digitar "teste123"
+          sleep 30; capturar "22-criando"
+          sleep 120; capturar "22b-apos-criar"
+          monitor "sendkey ret"; sleep 6
+          capturar "23-desktop-persistente"
+          duplo 36 65; sleep 6
+          digitar "cd Documentos"; sleep 3
+          digitar "echo oi > p.txt"; sleep 3
+          digitar "ls"; sleep 3
+          digitar "df -h ."; sleep 3
+          digitar "sync"; sleep 4
+          capturar "24-gravou-no-volume"
+
+          echo "=== PERSISTENCIA 2: reset + desbloquear ==="
+          reiniciar
+          capturar "30-entrada-de-novo"
+          monitor "sendkey tab"; sleep 1; monitor "sendkey ret"; sleep 4
+          capturar "31-formulario-desbloquear"
+          digitar "teste123"
+          sleep 40; capturar "32-apos-desbloquear"
+          sleep 30; monitor "sendkey ret"; sleep 6
+          duplo 36 65; sleep 6
+          digitar "cd Documentos"; sleep 3
+          digitar "ls"; sleep 3
+          digitar "cat p.txt"; sleep 3
+          capturar "33-arquivo-persistiu"
 
       - name: Registrar informacoes
         if: always()
