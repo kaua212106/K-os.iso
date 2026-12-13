@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Servidor local do KauaOS (127.0.0.1): serve a interface e dá acesso real ao sistema.
 Protegido por token aleatório (injetado na página), checagem de Host e de Origin."""
-import glob, http.server, json, os, re, secrets, shlex, shutil, subprocess, urllib.parse
-ROOT, PORT = os.environ.get('KOS_ROOT', '/usr/share/kauaos'), 8765
+import glob, hashlib, http.server, json, os, re, secrets, shlex, shutil, subprocess, threading, time, urllib.parse
+ROOT, PORT = os.environ.get('KOS_ROOT', '/usr/share/kauaos'), int(os.environ.get('KOS_PORT', '8765'))
 TOKEN = secrets.token_urlsafe(24)
 ENV = dict(os.environ, DISPLAY=os.environ.get('DISPLAY', ':0'))
 HOSTS = (f'127.0.0.1:{PORT}', f'localhost:{PORT}')
@@ -66,6 +66,189 @@ def wifi_list():
             seen[p[1]] = {'ssid': p[1], 'signal': int(p[2] or 0), 'secure': bool(p[3].strip())}
     return {'current': cur, 'networks': sorted(seen.values(), key=lambda n: -n['signal'])}
 
+
+# ---------------- Armazenamento persistente criptografado (LUKS) ----------------
+DRY = os.environ.get('KOS_PERSIST_DRY')  # modo de teste: usa pastas comuns, sem LUKS
+HOME = os.path.expanduser('~')
+PART, VOL, MAP, DIRN = '/mnt/ventoy', '/mnt/kauaos-persist', 'kauaos-persist', 'KauaOS-persistencia'
+DOCS = ['Documentos', 'Downloads', 'Imagens', 'Desktop']
+ST = {'unlocked': False, 'items': {}, 'stop': None}
+UG = f'{os.getuid()}:{os.getgid()}'
+PROF = os.path.join(HOME, '.config', 'kauaos-chromium')
+ENTRADA = '--user-data-dir=/tmp/kos-entrada'
+SESS = {'started': False}
+VOLP = os.path.join(DRY, 'vol') if DRY else VOL
+
+def sudo(cmd, inp=None, t=600):
+    try:
+        r = subprocess.run(['sudo', '-n'] + cmd, input=inp, capture_output=True, timeout=t)
+        return r.returncode, (r.stdout + r.stderr).decode(errors='replace')
+    except Exception as e:
+        return 1, str(e)
+
+def find_part():
+    rc, out = sh(['lsblk', '-J', '-o', 'NAME,PATH,LABEL,FSTYPE'], 8)
+    try: devs = json.loads(out)['blockdevices']
+    except Exception: return None
+    def walk(ds):
+        for d in ds:
+            if (d.get('label') or '').lower() in ('ventoy', 'kauaos-data') and d.get('fstype'): yield d
+            yield from walk(d.get('children') or [])
+    return next(walk(devs), None)
+
+def mount_part(d):
+    if os.path.ismount(PART): return True
+    sudo(['mkdir', '-p', PART])
+    for o in (f'uid={os.getuid()},gid={os.getgid()},umask=022', 'rw'):
+        if sudo(['mount', '-o', o, d['path'], PART])[0] == 0: return True
+    return False
+
+def pbase():
+    return os.path.join(DRY, 'part') if DRY else os.path.join(PART, DIRN)
+
+def pstatus():
+    s = {'available': False, 'has_volume': False, 'unlocked': ST['unlocked'], 'login': '', 'items': ST['items'], 'max_gb': 0}
+    if DRY:
+        s['available'], s['max_gb'] = True, 16
+    else:
+        if not ST['unlocked'] and os.path.ismount(VOL) and os.path.exists('/dev/mapper/' + MAP):
+            ST['unlocked'] = s['unlocked'] = True
+            try: ST['items'] = s['items'] = json.load(open(VOL + '/persist.json'))
+            except Exception: pass
+        d = find_part()
+        if not d:
+            s['reason'] = 'Nenhum pendrive Ventoy encontrado. Use o KauãOS a partir de um pendrive preparado com Ventoy.'; return s
+        if not mount_part(d):
+            s['reason'] = 'Não consegui abrir a partição de dados do pendrive.'; return s
+        s['max_gb'] = int(shutil.disk_usage(PART).free / 1e9) - 1
+        if s['max_gb'] < 1:
+            s['reason'] = 'Pouco espaço livre no pendrive (mínimo de uns 2 GB).'; return s
+        s['available'] = True
+    mp = os.path.join(pbase(), 'meta.json')
+    if os.path.exists(mp):
+        s['has_volume'] = True
+        try: s['login'] = json.load(open(mp)).get('login', '')
+        except Exception: pass
+    return s
+
+def papply(items):
+    if DRY: return
+    if items.get('docs'):
+        for d in DOCS:
+            src, dst = os.path.join(VOL, 'home', d), os.path.join(HOME, d)
+            sudo(['mkdir', '-p', src])
+            if not os.listdir(src) and os.path.isdir(dst): sudo(['rsync', '-a', dst + '/', src + '/'])
+            sudo(['chown', '-R', UG, src]); sudo(['mkdir', '-p', dst]); sudo(['mount', '--bind', src, dst])
+    if items.get('cfg'):
+        src, dst = os.path.join(VOL, 'chromium'), PROF
+        sudo(['mkdir', '-p', src]); sudo(['chown', UG, src]); sudo(['mkdir', '-p', dst]); sudo(['mount', '--bind', src, dst])
+    if items.get('wifi'):
+        nm = '/etc/NetworkManager/system-connections/'
+        sudo(['mkdir', '-p', VOL + '/wifi']); sudo(['rsync', '-a', VOL + '/wifi/', nm]); sudo(['nmcli', 'connection', 'reload'])
+        ev = ST['stop'] = threading.Event()
+        def loop():
+            while not ev.is_set():
+                sudo(['rsync', '-a', '--delete', nm, VOL + '/wifi/'], t=60); ev.wait(20)
+        threading.Thread(target=loop, daemon=True).start()
+
+def punapply():
+    if ST['stop']: ST['stop'].set(); ST['stop'] = None
+    if DRY: return
+    if ST['items'].get('wifi'): sudo(['rsync', '-a', '--delete', '/etc/NetworkManager/system-connections/', VOL + '/wifi/'], t=60)
+    for d in DOCS: sudo(['umount', '-l', os.path.join(HOME, d)])
+    sudo(['umount', '-l', PROF])
+
+def pfail(msg):
+    time.sleep(1); return {'error': msg}
+
+def pcreate(login, pw, size, items):
+    login = (login or '').strip()[:32]
+    if not login or len(pw or '') < 6: return {'error': 'Informe um login e uma senha com pelo menos 6 caracteres.'}
+    st = pstatus()
+    if not st['available']: return {'error': st.get('reason', 'Indisponível.')}
+    if st['has_volume']: return {'error': 'Este pendrive já tem um armazenamento persistente.'}
+    size = max(1, min(int(size or 2), st['max_gb'])); base = pbase(); meta = {'login': login, 'created': time.time(), 'size_gb': size}
+    if DRY:
+        os.makedirs(base, exist_ok=True); os.makedirs(VOLP, exist_ok=True)
+        meta['pw'] = hashlib.sha256(pw.encode()).hexdigest()
+    else:
+        sudo(['mkdir', '-p', base]); sudo(['chown', UG, base]); f = base + '/volume.luks'
+        rc, o = sudo(['fallocate', '-l', f'{size}G', f])
+        if rc: rc, o = sudo(['truncate', '-s', f'{size}G', f])
+        if rc: return {'error': 'Falha ao reservar espaço: ' + o[-200:]}
+        pb = pw.encode()
+        steps = [(['cryptsetup', 'luksFormat', '--batch-mode', '--type', 'luks2', '--pbkdf', 'argon2id', '--pbkdf-memory', '262144', '--key-file=-', f], pb),
+                 (['cryptsetup', 'open', '--key-file=-', f, MAP], pb), (['mkfs.ext4', '-q', '-L', 'kauaos-persist', '/dev/mapper/' + MAP], None),
+                 (['mkdir', '-p', VOL], None), (['mount', '/dev/mapper/' + MAP, VOL], None), (['chown', UG, VOL], None)]
+        for c, i in steps:
+            rc, o = sudo(c, i)
+            if rc:
+                sudo(['umount', '-l', VOL]); sudo(['cryptsetup', 'close', MAP]); sudo(['rm', '-f', f])
+                return {'error': 'Falha ao criar o volume criptografado: ' + o[-200:]}
+    json.dump(meta, open(os.path.join(base, 'meta.json'), 'w'))
+    ST['items'] = items = {k: bool(items.get(k)) for k in ('docs', 'cfg', 'wifi')}; ST['unlocked'] = True
+    json.dump(items, open(os.path.join(VOLP, 'persist.json'), 'w')); papply(items)
+    return {'ok': True}
+
+def punlock(login, pw):
+    st = pstatus()
+    if not st['available'] or not st['has_volume']: return {'error': st.get('reason', 'Nenhum armazenamento criado neste pendrive.')}
+    if ST['unlocked']: return {'ok': True}
+    base = pbase()
+    meta = json.load(open(os.path.join(base, 'meta.json')))
+    if (login or '').strip().lower() != meta.get('login', '').lower(): return pfail('Login ou senha incorretos.')
+    if DRY:
+        if hashlib.sha256((pw or '').encode()).hexdigest() != meta.get('pw'): return pfail('Login ou senha incorretos.')
+    else:
+        rc, o = sudo(['cryptsetup', 'open', '--key-file=-', base + '/volume.luks', MAP], (pw or '').encode())
+        if rc: return pfail('Login ou senha incorretos.')
+        sudo(['mkdir', '-p', VOL]); rc, o = sudo(['mount', '/dev/mapper/' + MAP, VOL])
+        if rc: sudo(['cryptsetup', 'close', MAP]); return {'error': 'Não consegui montar o volume: ' + o[-200:]}
+    try: items = json.load(open(os.path.join(VOLP, 'persist.json')))
+    except Exception: items = {'docs': True, 'cfg': True, 'wifi': True}
+    ST['items'] = items; ST['unlocked'] = True; papply(items)
+    return {'ok': True}
+
+def plock():
+    if not ST['unlocked']: return {'ok': True}
+    punapply()
+    if not DRY:
+        sudo(['sync']); 
+        if sudo(['umount', VOL])[0]: sudo(['umount', '-l', VOL])
+        sudo(['cryptsetup', 'close', MAP])
+    ST['unlocked'] = False; ST['items'] = {}
+    return {'ok': True}
+
+def pitems(items):
+    if not ST['unlocked']: return {'error': 'Desbloqueie primeiro.'}
+    punapply(); ST['items'] = items = {k: bool(items.get(k)) for k in ('docs', 'cfg', 'wifi')}
+    json.dump(items, open(os.path.join(VOLP, 'persist.json'), 'w')); papply(items)
+    return {'ok': True}
+
+def psettings(new=None):
+    p = os.path.join(VOLP, 'settings.json')
+    if not ST['unlocked'] or not ST['items'].get('cfg'): return {'settings': None}
+    if new is None:
+        try: return {'settings': json.load(open(p))}
+        except Exception: return {'settings': None}
+    json.dump(new, open(p, 'w')); return {'ok': True}
+
+
+def session_start():
+    if SESS['started']: return {'ok': True}
+    SESS['started'] = True
+    def go():
+        subprocess.run(['pkill', '-f', '--', ENTRADA])
+        if os.environ.get('KOS_NO_LAUNCH'): return
+        os.makedirs(PROF, exist_ok=True)
+        try:
+            subprocess.Popen(['chromium', '--user-data-dir=' + PROF, '--password-store=basic', '--lang=pt-BR', '--disable-features=Translate',
+                              '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--start-maximized',
+                              f'--app=http://127.0.0.1:{PORT}/'], env=ENV)
+        except Exception: SESS['started'] = False
+    threading.Timer(1.0, go).start()
+    return {'ok': True}
+
 class H(http.server.BaseHTTPRequestHandler):
     def send(self, code, obj, ct='application/json'):
         b = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
@@ -77,14 +260,17 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query); g = lambda k: (q.get(k) or [''])[0]
         if not self.ok(False): return self.send(403, {'error': 'proibido'})
-        if u.path in ('/', '/index.html'):
-            return self.send(200, open(ROOT + '/index.html', 'rb').read().replace(b'content="__KOS_TOKEN__"', b'content="' + TOKEN.encode() + b'"'), 'text/html; charset=utf-8')
+        pages = {'/': 'index.html', '/index.html': 'index.html', '/entrada': 'entrada.html'}
+        if u.path in pages:
+            return self.send(200, open(ROOT + '/' + pages[u.path], 'rb').read().replace(b'content="__KOS_TOKEN__"', b'content="' + TOKEN.encode() + b'"'), 'text/html; charset=utf-8')
         if u.path == '/api/status': return self.send(200, {'live': live(), 'local': True})
         if not self.ok(): return self.send(403, {'error': 'token inválido'})
         try:
             if u.path == '/api/sys': return self.send(200, sysinfo())
             if u.path == '/api/volume': return self.send(200, {'v': vol_get()})
             if u.path == '/api/wifi': return self.send(200, wifi_list())
+            if u.path == '/api/persist/status': return self.send(200, pstatus())
+            if u.path == '/api/persist/settings': return self.send(200, psettings())
             if u.path == '/api/fs':
                 p = P(g('path'))
                 it = [{'name': e.name, 'dir': e.is_dir()} for e in os.scandir(p) if not e.name.startswith('.')]
@@ -119,7 +305,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 elif d['op'] == 'touch': open(p, 'a').close()
                 elif d['op'] == 'rm': shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
                 return self.send(200, {})
+            if a == 'persist/create': return self.send(200, pcreate(d.get('login'), d.get('password'), d.get('size_gb'), d.get('items') or {}))
+            if a == 'persist/unlock': return self.send(200, punlock(d.get('login'), d.get('password')))
+            if a == 'persist/lock': return self.send(200, plock())
+            if a == 'session/start': return self.send(200, session_start())
+            if a == 'persist/items': return self.send(200, pitems(d.get('items') or {}))
+            if a == 'persist/settings': return self.send(200, psettings(d))
             if a == 'install' and live(): subprocess.Popen(['sudo', '-E', 'calamares'], env=ENV); return self.send(200, {})
+            if a in ('reboot', 'poweroff'): plock()
             if a == 'reboot': subprocess.Popen(['sudo', 'systemctl', 'reboot']); return self.send(200, {})
             if a == 'poweroff': subprocess.Popen(['sudo', 'systemctl', 'poweroff']); return self.send(200, {})
         except Exception as e:

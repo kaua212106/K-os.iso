@@ -1,0 +1,49 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="kos-token" content="__KOS_TOKEN__"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KauãOS · Entrada</title>
+<style>
+*{box-sizing:border-box;margin:0}html,body{height:100%}body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:15px system-ui,"Segoe UI",Roboto,sans-serif;color:#eef1f8;background:radial-gradient(circle at 50% 40%,#5f8dff,#3a46e0 40%,#1a1c78 80%,#0c0e3a)}
+.logo{width:68px;height:68px;border-radius:20px;background:linear-gradient(135deg,#5b8cff,#a06bff);display:grid;place-items:center;font-size:34px;font-weight:700}
+h1{font-weight:300;font-size:28px;letter-spacing:.5px}
+.card{width:min(440px,94vw);max-height:80vh;overflow:auto;background:rgba(14,18,40,.72);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:22px}
+button{font:inherit;color:#fff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);border-radius:11px;padding:11px 16px;cursor:pointer;width:100%;margin-top:10px}
+button:hover,button:focus{border-color:#8fb0ff;outline:0;background:rgba(255,255,255,.2)}button.pri{background:#5b8cff;border-color:#5b8cff}button:disabled{opacity:.5}
+label{display:block;margin:12px 0 4px;color:#aab3cc;font-size:13px}label.ck{display:flex;gap:9px;align-items:center;color:#eef1f8;margin:8px 0;font-size:14px}
+input[type=text],input[type=password],select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.1);color:#fff;font:inherit}
+select option{color:#111}.err{color:#ff8a8a;margin-top:10px;min-height:1.2em}.mu{color:#aab3cc;line-height:1.55}h3{margin-bottom:8px}
+</style></head><body>
+<div class="logo">K</div><h1>KauãOS</h1><div class="card" id="c">Verificando o pendrive…</div>
+<script>
+const KT=(document.querySelector('meta[name=kos-token]')||{}).content||'';
+const api=(p,o={})=>fetch('/api/'+p,{headers:{'X-KOS-Token':KT,'Content-Type':'application/json'},...o}).then(r=>r.json());
+const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
+const $=s=>document.querySelector(s),c=$('#c');
+const ITEMS=[['docs','📁 Documentos, Downloads, Imagens e Desktop'],['cfg','🎨 Configurações do KauãOS (tema, cores, papel de parede)'],['wifi','📶 Redes Wi-Fi salvas']];
+let S={};
+async function start(){c.innerHTML='<p class="mu">Iniciando o KauãOS…</p>';await post('session/start')}
+async function home(){
+  try{S=await api('persist/status')}catch(e){return start()}
+  if(!S.available||S.unlocked)return start();
+  c.innerHTML='<p class="mu" style="margin-bottom:4px">Como você quer usar o KauãOS?</p><button class="pri" id="bn">Entrar normalmente (nada é salvo)</button><button id="bp">🔐 Modo persistente (criptografado)</button>';
+  $('#bn').onclick=start;$('#bp').onclick=form;$('#bn').focus()}
+function enter(el,fn){el.onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();fn()}}}
+function form(){S.has_volume?unlockForm():createForm()}
+function createForm(){
+  const sizes=[1,2,4,8,16,32].filter(x=>x<=S.max_gb),def=sizes.includes(2)?2:sizes[sizes.length-1];
+  c.innerHTML='<h3>🔐 Criar armazenamento persistente</h3><p class="mu">Cria uma pasta criptografada no pendrive. Só abre com login e senha.</p><label>Login</label><input type="text" id="l" value="kaua" maxlength="32"><label>Senha (mínimo 6 caracteres)</label><input type="password" id="p1"><label>Confirmar senha</label><input type="password" id="p2"><label>Tamanho</label><select id="sz">'+sizes.map(x=>`<option value="${x}"${x==def?' selected':''}>${x} GB</option>`).join('')+'</select><p style="margin-top:12px"><b>O que salvar:</b></p>'+ITEMS.map(i=>`<label class="ck"><input type="checkbox" data-i="${i[0]}" checked> ${i[1]}</label>`).join('')+'<div class="err" id="e"></div><button class="pri" id="go">Criar e entrar</button><button id="bk">Voltar</button>';
+  const go=async()=>{const e=$('#e');e.textContent='';const p=$('#p1').value;
+    if(!$('#l').value.trim())return e.textContent='Informe um login.';
+    if(p.length<6)return e.textContent='A senha precisa ter pelo menos 6 caracteres.';
+    if(p!=$('#p2').value)return e.textContent='As senhas não conferem.';
+    const items={};document.querySelectorAll('input[data-i]').forEach(x=>items[x.dataset.i]=x.checked);
+    $('#go').disabled=true;e.style.color='#aab3cc';e.textContent='Criando o volume criptografado… pode levar de 1 a 2 minutos.';
+    const j=await post('persist/create',{login:$('#l').value,password:p,size_gb:+$('#sz').value,items});
+    if(j.error){$('#go').disabled=false;e.style.color='';e.textContent=j.error}else start()};
+  $('#go').onclick=go;$('#bk').onclick=home;enter($('#l'),()=>$('#p1').focus());enter($('#p1'),()=>$('#p2').focus());enter($('#p2'),go);$('#p1').focus()}
+function unlockForm(){
+  c.innerHTML='<h3>🔐 Desbloquear</h3><p class="mu">Digite seu login e senha para abrir o armazenamento deste pendrive.</p><label>Login</label><input type="text" id="l"><label>Senha</label><input type="password" id="p"><div class="err" id="e"></div><button class="pri" id="go">Desbloquear e entrar</button><button id="bk">Voltar</button>';
+  $('#l').value=S.login||'';
+  const go=async()=>{const e=$('#e');e.textContent='';$('#go').disabled=true;e.style.color='#aab3cc';e.textContent='Desbloqueando…';
+    const j=await post('persist/unlock',{login:$('#l').value,password:$('#p').value});
+    if(j.error){$('#go').disabled=false;e.style.color='';e.textContent=j.error;$('#p').value='';$('#p').focus()}else start()};
+  $('#go').onclick=go;$('#bk').onclick=home;enter($('#l'),()=>$('#p').focus());enter($('#p'),go);$('#p').focus()}
+home();
+</script></body></html>

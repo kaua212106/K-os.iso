@@ -27,6 +27,7 @@ xorg lightdm openbox chromium network-manager network-manager-gnome sudo python3
 calamares calamares-settings-debian alsa-utils pulseaudio pulseaudio-utils xdg-utils
 fonts-noto-color-emoji fonts-noto-core firmware-linux-free firmware-misc-nonfree
 firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-sof-signed
+cryptsetup rsync exfatprogs ntfs-3g util-linux e2fsprogs
 locales console-setup keyboard-configuration
 PK
 I=config/includes.chroot
@@ -36,6 +37,7 @@ mkdir -p $I/etc/chromium/policies/managed
 printf '{"TranslateEnabled": false, "PasswordManagerEnabled": false, "DefaultBrowserSettingEnabled": false}\n' > $I/etc/chromium/policies/managed/kauaos.json
 mkdir -p $I/usr/share/kauaos $I/usr/local/bin $I/etc/skel/.config/openbox $I/etc/lightdm/lightdm.conf.d
 cp "$SRC/index.html" $I/usr/share/kauaos/index.html
+cp "$SRC/entrada.html" $I/usr/share/kauaos/entrada.html
 cp "$SRC/kauaos-helper.py" $I/usr/local/bin/kauaos-helper && chmod 755 $I/usr/local/bin/kauaos-helper
 cat > $I/etc/lightdm/lightdm.conf.d/50-kauaos.conf <<'LD'
 [Seat:*]
@@ -51,7 +53,7 @@ for _ in range(60):
         socket.create_connection(("127.0.0.1",8765),1).close(); break
     except OSError:
         time.sleep(0.5)'
-chromium --password-store=basic --lang=pt-BR --disable-features=Translate --no-first-run --no-default-browser-check --disable-infobars --start-maximized --app=http://127.0.0.1:8765/ &
+chromium --user-data-dir=/tmp/kos-entrada --password-store=basic --lang=pt-BR --disable-features=Translate --no-first-run --no-default-browser-check --disable-infobars --start-maximized --app=http://127.0.0.1:8765/entrada &
 AS
 lb build
 ISO=$(ls -1 *.iso | head -1)
