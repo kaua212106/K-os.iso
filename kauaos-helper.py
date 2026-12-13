@@ -72,7 +72,12 @@ DRY = os.environ.get('KOS_PERSIST_DRY')  # modo de teste: usa pastas comuns, sem
 HOME = os.path.expanduser('~')
 PART, VOL, MAP, DIRN = '/mnt/ventoy', '/mnt/kauaos-persist', 'kauaos-persist', 'KauaOS-persistencia'
 DOCS = ['Documentos', 'Downloads', 'Imagens', 'Desktop']
-ST = {'unlocked': False, 'items': {}, 'stop': None}
+ST = {'unlocked': False, 'items': {}, 'stop': None, 'progress': ''}
+LOG = '/tmp/kauaos-persist.log'
+def plog(m):
+    ST['progress'] = m
+    try: open(LOG, 'a').write(time.strftime('%H:%M:%S ') + m + '\n')
+    except Exception: pass
 UG = f'{os.getuid()}:{os.getgid()}'
 PROF = os.path.join(HOME, '.config', 'kauaos-chromium')
 ENTRADA = '--user-data-dir=/tmp/kos-entrada'
@@ -173,21 +178,23 @@ def pcreate(login, pw, size, items):
         meta['pw'] = hashlib.sha256(pw.encode()).hexdigest()
     else:
         sudo(['mkdir', '-p', base]); sudo(['chown', UG, base]); f = base + '/volume.luks'
+        plog(f'1/5 Reservando {size} GB no pendrive (pode levar alguns minutos)...')
         rc, o = sudo(['fallocate', '-l', f'{size}G', f])
         if rc: rc, o = sudo(['truncate', '-s', f'{size}G', f])
         if rc: return {'error': 'Falha ao reservar espaço: ' + o[-200:]}
         pb = pw.encode()
-        steps = [(['cryptsetup', 'luksFormat', '--batch-mode', '--type', 'luks2', '--pbkdf', 'argon2id', '--pbkdf-memory', '262144', '--key-file=-', f], pb),
-                 (['cryptsetup', 'open', '--key-file=-', f, MAP], pb), (['mkfs.ext4', '-q', '-L', 'kauaos-persist', '/dev/mapper/' + MAP], None),
-                 (['mkdir', '-p', VOL], None), (['mount', '/dev/mapper/' + MAP, VOL], None), (['chown', UG, VOL], None)]
-        for c, i in steps:
-            rc, o = sudo(c, i)
+        steps = [('2/5 Criando a criptografia...', ['cryptsetup', 'luksFormat', '--batch-mode', '--type', 'luks2', '--pbkdf', 'argon2id', '--pbkdf-memory', '262144', '--iter-time', '1000', '--key-file=-', f], pb),
+                 ('3/5 Abrindo o volume...', ['cryptsetup', 'open', '--key-file=-', f, MAP], pb),
+                 ('4/5 Formatando o volume...', ['mkfs.ext4', '-q', '-E', 'lazy_itable_init=1,lazy_journal_init=1', '-L', 'kauaos-persist', '/dev/mapper/' + MAP], None),
+                 ('5/5 Montando...', ['mkdir', '-p', VOL], None), ('5/5 Montando...', ['mount', '/dev/mapper/' + MAP, VOL], None), ('5/5 Montando...', ['chown', UG, VOL], None)]
+        for msg, c, i in steps:
+            plog(msg); rc, o = sudo(c, i)
             if rc:
                 sudo(['umount', '-l', VOL]); sudo(['cryptsetup', 'close', MAP]); sudo(['rm', '-f', f])
-                return {'error': 'Falha ao criar o volume criptografado: ' + o[-200:]}
+                plog('ERRO: ' + o[-200:]); return {'error': 'Falha ao criar o volume criptografado: ' + o[-200:]}
     json.dump(meta, open(os.path.join(base, 'meta.json'), 'w'))
     ST['items'] = items = {k: bool(items.get(k)) for k in ('docs', 'cfg', 'wifi')}; ST['unlocked'] = True
-    json.dump(items, open(os.path.join(VOLP, 'persist.json'), 'w')); papply(items)
+    json.dump(items, open(os.path.join(VOLP, 'persist.json'), 'w')); papply(items); plog('Concluido.')
     return {'ok': True}
 
 def punlock(login, pw):
@@ -270,6 +277,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if u.path == '/api/volume': return self.send(200, {'v': vol_get()})
             if u.path == '/api/wifi': return self.send(200, wifi_list())
             if u.path == '/api/persist/status': return self.send(200, pstatus())
+            if u.path == '/api/persist/progress': return self.send(200, {'step': ST['progress']})
             if u.path == '/api/persist/settings': return self.send(200, psettings())
             if u.path == '/api/fs':
                 p = P(g('path'))

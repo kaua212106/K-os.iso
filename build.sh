@@ -27,7 +27,7 @@ xorg lightdm openbox chromium network-manager network-manager-gnome sudo python3
 calamares calamares-settings-debian alsa-utils pulseaudio pulseaudio-utils xdg-utils
 fonts-noto-color-emoji fonts-noto-core firmware-linux-free firmware-misc-nonfree
 firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-sof-signed
-cryptsetup rsync exfatprogs ntfs-3g util-linux e2fsprogs
+cryptsetup rsync exfatprogs ntfs-3g util-linux e2fsprogs x11-xserver-utils
 locales console-setup keyboard-configuration
 PK
 I=config/includes.chroot
@@ -46,6 +46,7 @@ autologin-session=openbox
 user-session=openbox
 LD
 cat > $I/etc/skel/.config/openbox/autostart <<'AS'
+xset s off -dpms s noblank &
 /usr/local/bin/kauaos-helper &
 python3 -c 'import socket,time
 for _ in range(60):

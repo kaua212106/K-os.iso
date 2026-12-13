@@ -34,10 +34,11 @@ function createForm(){
     if(p.length<6)return e.textContent='A senha precisa ter pelo menos 6 caracteres.';
     if(p!=$('#p2').value)return e.textContent='As senhas não conferem.';
     const items={};document.querySelectorAll('input[data-i]').forEach(x=>items[x.dataset.i]=x.checked);
-    $('#go').disabled=true;e.style.color='#aab3cc';e.textContent='Criando o volume criptografado… pode levar de 1 a 2 minutos.';
+    $('#go').disabled=true;e.style.color='#aab3cc';e.textContent='Criando o volume criptografado… pode levar alguns minutos. Não desligue o computador.';
+    const t=setInterval(async()=>{try{const r=await api('persist/progress');if(r.step)e.textContent=r.step+' (não desligue o computador)'}catch(x){}},1500);
     const j=await post('persist/create',{login:$('#l').value,password:p,size_gb:+$('#sz').value,items});
-    if(j.error){$('#go').disabled=false;e.style.color='';e.textContent=j.error}else start()};
-  $('#go').onclick=go;$('#bk').onclick=home;enter($('#l'),()=>$('#p1').focus());enter($('#p1'),()=>$('#p2').focus());enter($('#p2'),go);$('#p1').focus()}
+    clearInterval(t);if(j.error){$('#go').disabled=false;e.style.color='';e.textContent=j.error}else start()};
+  $('#go').onclick=go;$('#bk').onclick=home;enter($('#sz'),go);enter($('#l'),()=>$('#p1').focus());enter($('#p1'),()=>$('#p2').focus());enter($('#p2'),go);$('#p1').focus()}
 function unlockForm(){
   c.innerHTML='<h3>🔐 Desbloquear</h3><p class="mu">Digite seu login e senha para abrir o armazenamento deste pendrive.</p><label>Login</label><input type="text" id="l"><label>Senha</label><input type="password" id="p"><div class="err" id="e"></div><button class="pri" id="go">Desbloquear e entrar</button><button id="bk">Voltar</button>';
   $('#l').value=S.login||'';

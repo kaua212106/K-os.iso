@@ -1,29 +1,24 @@
-# KauãOS — kit para gerar a ISO (versão definitiva)
+# KauãOS — kit da ISO (v2)
 
-Gera uma ISO de Debian 12 Live que abre direto na interface do KauãOS, com instalador gráfico (Calamares).
-A ISO não vem pronta: você gera pelo GitHub e copia o arquivo para o pendrive com Ventoy.
+Gera uma ISO Debian 12 Live que abre direto no KauãOS (`index.html`), com instalador Calamares.
+O build roda dentro de um container Debian 12 no GitHub Actions (o erro anterior vinha do Ubuntu do runner).
 
-## Gerar a ISO pelo GitHub (sem Linux)
-1. Crie um repositório e envie o conteúdo desta pasta, **incluindo a pasta `.github`** (oculta). Use um computador.
-2. Aba **Actions** → **Gerar ISO do KauaOS** → **Run workflow**.
-3. Em 30–60 min, baixe `KauaOS-ISO` em *Artifacts*, extraia o .zip e pegue o `KauaOS.iso`.
-4. Copie o `KauaOS.iso` para o pendrive do Ventoy e dê boot por ele.
+## Gerar
+1. No repositório, deixe estes arquivos na raiz: `index.html`, `entrada.html`, `kauaos-helper.py`, `build.sh`, `.github/workflows/iso.yml` (e `teste-iso.yml` para testar).
+2. **Actions** → **Gerar ISO do KauaOS** → **Run workflow**. Leva ~30–60 min.
+3. Baixe `KauaOS-ISO` em *Artifacts*, extraia o .zip e copie `KauaOS.iso` para o pendrive do Ventoy.
 
-(Num Linux Debian/Ubuntu com ~10 GB livres: `sudo ./build.sh`.)
+Para mudar o sistema, edite só o `index.html`; o resto do kit não precisa mudar.
 
-## O que é real na ISO (e simulado na versão web)
-- **Terminal:** shell bash de verdade (programas interativos como nano/top não funcionam).
-- **Arquivos e Notas:** leem e gravam os arquivos reais do pendrive/disco.
-- **Navegador:** abre o Chromium de verdade em outra janela.
-- **Rede (Wi-Fi), volume e Sensores (CPU, RAM, temperatura, disco):** dados e controles reais.
-- **Instalar KOS:** abre o Calamares (apaga dados do disco escolhido — cuidado).
-- Ainda simulados: scanner de portas do app Segurança.
+## Notas
+- Teste numa máquina virtual antes do PC real. Secure Boot: desative ou aceite a chave do Ventoy.
+- O instalador (Calamares) apaga dados do disco escolhido.
+- Terminal, Arquivos, Rede, volume e Sensores são reais só dentro da ISO; na versão web são simulados.
 
-## Segurança
-O servidor local só atende 127.0.0.1, exige token aleatório gerado a cada boot e confere Host/Origin.
-
-## Importante
-- Teste primeiro numa máquina virtual (VirtualBox/QEMU) antes do PC real.
-- Secure Boot: desative na BIOS ou aceite a chave do Ventoy no primeiro boot.
-- O build completo da ISO ainda não foi executado; se o GitHub Actions falhar, mande o erro para ajuste.
-  Pontos de maior risco: login automático após instalar e áudio em alguns notebooks.
+## Modo persistente (criptografado)
+- Ao ligar, aparece uma tela de entrada: **Entrar normalmente** (nada é salvo) ou **Modo persistente**.
+- Na primeira vez, o modo persistente cria um arquivo criptografado (LUKS) no pendrive, na partição de dados do Ventoy,
+  com login, senha, tamanho e opções do que salvar: documentos, configurações do KauãOS e redes Wi-Fi.
+- Nas próximas vezes, basta login e senha. Sem a senha, o conteúdo não é legível.
+- Exige pendrive com Ventoy e espaço livre (2 GB ou mais). Se não houver, o KauãOS entra direto no modo normal.
+- **Atenção:** se esquecer a senha, os dados não têm recuperação. Faça cópia do que for importante.
