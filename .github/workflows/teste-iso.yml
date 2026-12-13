@@ -113,59 +113,29 @@ jobs:
 
           echo "Maquina virtual iniciada."
 
-      - name: Capturar inicializacao
+      - name: Instalar OCR e criar funcoes de teste
         run: |
           set -euo pipefail
-
-          monitor() {
-            printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-por
+          cat > lib.sh <<'LIB'
+          W=1280; H=800
+          monitor() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon > /dev/null; }
+          capturar() { monitor "screendump /tmp/tela.ppm"; sleep 2; convert /tmp/tela.ppm "shots/$1.png"; echo "Captura $1 salva."; }
+          ocr() {
+            monitor "screendump /tmp/o.ppm"; sleep 2
+            convert /tmp/o.ppm -colorspace Gray -resize 200% -normalize /tmp/o1.png
+            convert /tmp/o1.png -negate /tmp/o2.png
+            { tesseract /tmp/o1.png - --psm 11 2>/dev/null; tesseract /tmp/o2.png - --psm 11 2>/dev/null; } | tr -s ' \n' ' '
           }
-
-          capturar() {
-            local numero="$1"
-
-            monitor "screendump /tmp/tela.ppm"
-            sleep 2
-
-            convert /tmp/tela.ppm \
-              "shots/tela-${numero}.png"
-
-            echo "Captura ${numero} salva."
+          esperar() {
+            local fim=$(( $(date +%s) + $2 )) t=""
+            while [ "$(date +%s)" -lt "$fim" ]; do
+              t="$(ocr)"
+              if echo "$t" | grep -Eiq "$1"; then echo "OK: tela com '$1'"; return 0; fi
+              sleep 6
+            done
+            echo "AVISO: nao apareceu '$1' em $2 s. Texto lido: ${t:0:200}"; return 1
           }
-
-          sleep 30
-
-          capturar 0
-
-          echo "Enviando Enter para iniciar o sistema..."
-          monitor "sendkey ret"
-
-          for i in $(seq 1 8); do
-            sleep 45
-
-            capturar "$i"
-
-            if [ "$i" -eq 2 ] || [ "$i" -eq 3 ]; then
-              echo "Tela de entrada: escolhendo 'Entrar normalmente'..."
-              monitor "sendkey ret"
-            fi
-          done
-
-          echo "Teste de inicializacao finalizado."
-
-      - name: Testar o sistema por dentro e a persistencia
-        run: |
-          set -uo pipefail
-
-          monitor() { printf '%s\n' "$1" | socat - UNIX-CONNECT:/tmp/mon; }
-          capturar() {
-            monitor "screendump /tmp/tela.ppm"; sleep 2
-            convert /tmp/tela.ppm "shots/$1.png"; echo "Captura $1 salva."
-          }
-          SIZE=$(identify -format '%w %h' shots/tela-8.png); W=${SIZE% *}; H=${SIZE#* }
-          echo "Tela: ${W}x${H}"
-          # clique em coordenadas de pixel (o tablet USB usa a escala 0..32767)
-          # mouse via QMP (coordenadas absolutas do tablet USB, escala 0..32767)
           qmp() {
             { printf '{"execute":"qmp_capabilities"}\n'; sleep 0.3
               for m in "$@"; do printf '%s\n' "$m"; sleep 0.08; done; sleep 0.3
@@ -178,7 +148,6 @@ jobs:
             local ax=$(( $1 * 32767 / W )) ay=$(( $2 * 32767 / H ))
             qmp "$(ev "$(pos $ax $ay)")"; sleep 0.6
             qmp "$(ev "$(btn true)")" "$(ev "$(btn false)")" "$(ev "$(btn true)")" "$(ev "$(btn false)")"
-            echo "Duplo clique em ${1},${2}: $(head -c 200 /tmp/qmp.out | tr '\n' ' ')"
           }
           digitar() {
             local t="$1" c k i
@@ -193,45 +162,62 @@ jobs:
             done
             [ "${2:-}" = "sem-enter" ] || monitor "sendkey ret"
           }
+          reiniciar() {
+            echo "Reset da maquina virtual..."
+            monitor "system_reset"
+            esperar "Boot menu|Live system|Press ENTER" 240 || true
+            sleep 2; monitor "sendkey ret"
+            esperar "quer usar|Entrar normalmente|persistente" 480 || true
+          }
+          LIB
+          wc -l lib.sh
 
-          echo "Entrando no sistema (tela de bloqueio)..."
-          monitor "sendkey ret"; sleep 3; monitor "sendkey esc"; sleep 3
-          capturar "10-desktop"
-
-          echo "Abrindo o Terminal pelo icone da area de trabalho..."
-          duplo 36 65; sleep 6
+      - name: Modo normal (original)
+        run: |
+          set -uo pipefail
+          source lib.sh
+          esperar "Boot menu|Live system|Press ENTER" 240 || true
+          capturar "tela-0"
+          monitor "sendkey ret"
+          esperar "quer usar|Entrar normalmente|persistente" 480 || true
+          capturar "tela-1-entrada"
+          echo "Escolhendo 'Entrar normalmente'..."; monitor "sendkey ret"
+          esperar "Clique para entrar" 300 || true
+          capturar "tela-2-bloqueio"
+          monitor "sendkey ret"
+          esperar "Instalar KOS|Central KOS|Terminal" 90 || true
+          sleep 2; capturar "10-desktop"
+          echo "Abrindo o Terminal..."; duplo 36 65
+          esperar "kos:" 90 || true
           capturar "11-terminal-aberto"
           digitar "uname -sr"; sleep 4
           digitar "ls"; sleep 4
           digitar "df -h"; sleep 4
           capturar "12-terminal-comandos"
-
-          echo "Abrindo Arquivos..."
-          duplo 36 150; sleep 6
+          echo "Abrindo Arquivos..."; duplo 36 150; sleep 6
           capturar "13-arquivos"
-
-          echo "Abrindo Central KOS..."
-          duplo 36 322; sleep 6
+          echo "Abrindo Central KOS..."; duplo 36 322; sleep 6
           capturar "14-central"
 
-          reiniciar() {
-            echo "Reiniciando a maquina virtual (reset)..."
-            monitor "system_reset"; sleep 40
-            monitor "sendkey ret"; sleep 100
-          }
-
-          echo "=== PERSISTENCIA 1: reset + criar armazenamento ==="
+      - name: Persistencia 1 - reset, criar armazenamento e gravar arquivo
+        run: |
+          set -uo pipefail
+          source lib.sh
           reiniciar
           capturar "20-entrada"
-          monitor "sendkey tab"; sleep 1; monitor "sendkey ret"; sleep 4
+          monitor "sendkey tab"; sleep 1; monitor "sendkey ret"
+          esperar "Criar armazenamento|Confirmar senha|Login" 60 || true
           capturar "21-formulario-criar"
           digitar "teste123" sem-enter; monitor "sendkey ret"; sleep 1
           digitar "teste123"
-          sleep 30; capturar "22-criando"
-          sleep 120; capturar "22b-apos-criar"
-          monitor "sendkey ret"; sleep 6
-          capturar "23-desktop-persistente"
-          duplo 36 65; sleep 6
+          sleep 8; capturar "22-criando"
+          esperar "Clique para entrar" 600 || true
+          capturar "22b-apos-criar"
+          monitor "sendkey ret"
+          esperar "Instalar KOS|Central KOS|Terminal" 90 || true
+          sleep 2; capturar "23-desktop-persistente"
+          duplo 36 65
+          esperar "kos:" 90 || true
           digitar "cd Documentos"; sleep 3
           digitar "echo oi > p.txt"; sleep 3
           digitar "ls"; sleep 3
@@ -239,15 +225,24 @@ jobs:
           digitar "sync"; sleep 4
           capturar "24-gravou-no-volume"
 
-          echo "=== PERSISTENCIA 2: reset + desbloquear ==="
+      - name: Persistencia 2 - reset, desbloquear e conferir o arquivo
+        run: |
+          set -uo pipefail
+          source lib.sh
           reiniciar
           capturar "30-entrada-de-novo"
-          monitor "sendkey tab"; sleep 1; monitor "sendkey ret"; sleep 4
+          monitor "sendkey tab"; sleep 1; monitor "sendkey ret"
+          esperar "Desbloquear" 60 || true
           capturar "31-formulario-desbloquear"
           digitar "teste123"
-          sleep 40; capturar "32-apos-desbloquear"
-          sleep 30; monitor "sendkey ret"; sleep 6
-          duplo 36 65; sleep 6
+          sleep 8; capturar "31b-desbloqueando"
+          esperar "Clique para entrar" 420 || true
+          capturar "32-apos-desbloquear"
+          monitor "sendkey ret"
+          esperar "Instalar KOS|Central KOS|Terminal" 90 || true
+          sleep 2
+          duplo 36 65
+          esperar "kos:" 90 || true
           digitar "cd Documentos"; sleep 3
           digitar "ls"; sleep 3
           digitar "cat p.txt"; sleep 3
