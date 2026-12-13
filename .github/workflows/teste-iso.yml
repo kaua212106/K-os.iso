@@ -209,9 +209,15 @@ jobs:
           esperar "Criar armazenamento|Confirmar senha|Login" 60 || true
           capturar "21-formulario-criar"
           digitar "teste123" sem-enter; monitor "sendkey ret"; sleep 1
-          digitar "teste123"
+          digitar "teste123" sem-enter
+          monitor "sendkey tab"; sleep 1; monitor "sendkey 1"; sleep 1
+          capturar "21b-tamanho-1gb"
+          monitor "sendkey ret"
           sleep 8; capturar "22-criando"
-          esperar "Clique para entrar" 600 || true
+          for k in $(seq 1 16); do
+            esperar "Clique para entrar" 45 && break
+            capturar "22-progresso-$k"
+          done
           capturar "22b-apos-criar"
           monitor "sendkey ret"
           esperar "Instalar KOS|Central KOS|Terminal" 90 || true
