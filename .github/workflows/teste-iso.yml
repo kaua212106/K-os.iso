@@ -162,6 +162,14 @@ jobs:
             done
             [ "${2:-}" = "sem-enter" ] || monitor "sendkey ret"
           }
+          abrir_terminal() {
+            local t
+            for t in 1 2 3; do
+              duplo 36 65
+              esperar "kos:" 25 && return 0
+            done
+            return 1
+          }
           reiniciar() {
             echo "Reset da maquina virtual..."
             monitor "system_reset"
@@ -186,9 +194,8 @@ jobs:
           capturar "tela-2-bloqueio"
           monitor "sendkey ret"
           esperar "Instalar KOS|Central KOS|Terminal" 90 || true
-          sleep 2; capturar "10-desktop"
-          echo "Abrindo o Terminal..."; duplo 36 65
-          esperar "kos:" 90 || true
+          sleep 8; capturar "10-desktop"
+          echo "Abrindo o Terminal..."; abrir_terminal || true
           capturar "11-terminal-aberto"
           digitar "uname -sr"; sleep 4
           digitar "ls"; sleep 4
@@ -221,9 +228,8 @@ jobs:
           capturar "22b-apos-criar"
           monitor "sendkey ret"
           esperar "Instalar KOS|Central KOS|Terminal" 90 || true
-          sleep 2; capturar "23-desktop-persistente"
-          duplo 36 65
-          esperar "kos:" 90 || true
+          sleep 8; capturar "23-desktop-persistente"
+          abrir_terminal || true
           digitar "cd Documentos"; sleep 3
           digitar "echo oi > p.txt"; sleep 3
           digitar "ls"; sleep 3
@@ -246,12 +252,12 @@ jobs:
           capturar "32-apos-desbloquear"
           monitor "sendkey ret"
           esperar "Instalar KOS|Central KOS|Terminal" 90 || true
-          sleep 2
-          duplo 36 65
-          esperar "kos:" 90 || true
+          sleep 8
+          abrir_terminal || true
           digitar "cd Documentos"; sleep 3
           digitar "ls"; sleep 3
           digitar "cat p.txt"; sleep 3
+          digitar "df -h ."; sleep 3
           capturar "33-arquivo-persistiu"
 
       - name: Registrar informacoes
